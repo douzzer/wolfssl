@@ -56629,6 +56629,19 @@ static wc_test_ret_t ecc_test_vector(int keySize)
     (defined(WOLFSSL_ECDSA_DETERMINISTIC_K) || \
      defined(WOLFSSL_ECDSA_DETERMINISTIC_K_VARIANT)) && \
     (!defined(HAVE_FIPS) || FIPS_VERSION_GE(5,3))
+
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && \
+    !defined(FIPS_NO_WRAPPERS) && defined(WC_HAVE_FIPS_INDICATOR) && \
+    !defined(WC_FIPS_HAVE_ECDSA_DET_CAST)
+    /* Without FIPS_CAST_ECDSA_DET the module runs a deterministic
+     * signature as a non-approved use and says so (fips.c
+     * EcdsaDetResult(), FIPS 140-3 IG 10.3.A).  With it, the signing is
+     * approved, gated on the CAST, and returns 0. */
+    #define DET_ECDSA_SIGN_OK WC_FIPS_NOT_APPROVED
+#else
+    #define DET_ECDSA_SIGN_OK 0
+#endif
+
 #if (!defined(NO_ECC256) || defined(HAVE_ALL_CURVES)) && ECC_MIN_KEY_SZ <= 256
 
 static wc_test_ret_t ecdsa_test_deterministic_k_sig(ecc_key *key,
@@ -56657,8 +56670,9 @@ static wc_test_ret_t ecdsa_test_deterministic_k_sig(ecc_key *key,
             ret = wc_ecc_sign_hash(hash, wc_HashGetDigestSize(hashType),
                 sig, &sigSz, rng, key);
     } while (ret == WC_NO_ERR_TRACE(WC_PENDING_E));
-    if (ret != 0)
+    if (ret != DET_ECDSA_SIGN_OK)
         ERROR_OUT(WC_TEST_RET_ENC_EC(ret), done);
+    ret = 0;
     TEST_SLEEP();
 
     /* Compare test vector */
@@ -56771,7 +56785,7 @@ static wc_test_ret_t ecc_test_deterministic_k(WC_RNG* rng)
     ret = ecdsa_test_deterministic_k_sig(key, WC_HASH_TYPE_SHA256, msg, rng,
         expSig256, sizeof(expSig256));
     if (ret != 0)
-        ERROR_OUT(WC_TEST_RET_ENC_EC(ret), done);
+        ERROR_OUT(ret, done);
 #endif /* !NO_SHA256 */
 
 #if defined(WOLFSSL_SHA384) && (!defined(HAVE_FIPS) || FIPS_VERSION_GE(6,0))
@@ -56779,7 +56793,7 @@ static wc_test_ret_t ecc_test_deterministic_k(WC_RNG* rng)
     ret = ecdsa_test_deterministic_k_sig(key, WC_HASH_TYPE_SHA384, msg, rng,
         expSig384, sizeof(expSig384));
     if (ret != 0)
-        ERROR_OUT(WC_TEST_RET_ENC_EC(ret), done);
+        ERROR_OUT(ret, done);
 #endif /* WOLFSSL_SHA384 */
 
 #if defined(WOLFSSL_SHA512) && (!defined(HAVE_FIPS) || FIPS_VERSION_GE(6,0))
@@ -56787,7 +56801,7 @@ static wc_test_ret_t ecc_test_deterministic_k(WC_RNG* rng)
     ret = ecdsa_test_deterministic_k_sig(key, WC_HASH_TYPE_SHA512, msg, rng,
         expSig512, sizeof(expSig512));
     if (ret != 0)
-        ERROR_OUT(WC_TEST_RET_ENC_EC(ret), done);
+        ERROR_OUT(ret, done);
 #endif /* WOLFSSL_SHA512 */
 
 done:
@@ -56821,8 +56835,9 @@ static WC_MAYBE_UNUSED wc_test_ret_t ecdsa_test_deterministic_k_rs(ecc_key *key,
 #if defined(WOLFSSL_ASYNC_CRYPT)
     ret = wc_AsyncWait(ret, &key->asyncDev, WC_ASYNC_FLAG_NONE);
 #endif
-    if (ret != 0)
+    if (ret != DET_ECDSA_SIGN_OK)
         ERROR_OUT(WC_TEST_RET_ENC_EC(ret), done);
+    ret = 0;
     TEST_SLEEP();
 
     if (mp_cmp(r, expR) != MP_EQ || mp_cmp(s, expS) != MP_EQ) {
