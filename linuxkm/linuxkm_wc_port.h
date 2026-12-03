@@ -1315,6 +1315,8 @@
     #undef memcmp
 #endif
 
+    struct OS_Seed;
+
     struct wolfssl_linuxkm_pie_redirect_table {
     #ifdef HAVE_FIPS
         typeof(wc_linuxkm_normalize_relocations) *wc_linuxkm_normalize_relocations;
@@ -1656,6 +1658,8 @@
             typeof(kasan_disable_current) *kasan_disable_current;
             typeof(kasan_enable_current) *kasan_enable_current;
         #endif
+
+        int (*wc_GenerateSeed)(struct OS_Seed *os, unsigned char* output, unsigned int sz);
 
         const void *_last_slot;
     };
