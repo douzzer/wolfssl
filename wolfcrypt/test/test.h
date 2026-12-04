@@ -65,6 +65,12 @@
 #if defined(WC_TEST_RNG_HOLD) && defined(WC_RNG_LOCK_ATFORK)
     #define WC_TEST_RNG_AUTOFORK
 #endif
+/* The FIPS v7.0.0 module omits the RNG extras service APIs (Stir,
+ * ScheduleReseed, Reseed_Now, status queries): its frozen random.h gates
+ * their declarations !FIPS_VERSION3_GE(7,0,0). */
+#if !defined(HAVE_FIPS) || FIPS_VERSION3_GE(7,1,0)
+    #define WC_TEST_RNG_EXTRAS_SVCS
+#endif
 /* fork() across a held WC_RNG.lock word: needs the word, a pid to compare,
  * and a process model.  No threads: the forking thread's own lease is the
  * orphan. */
