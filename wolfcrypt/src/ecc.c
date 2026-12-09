@@ -18674,6 +18674,9 @@ int wc_X963_KDF(enum wc_HashType type, const byte* secret, word32 secretSz,
 
     outIdx = out;
     XMEMSET(counter, 0, sizeof(counter));
+#ifdef WOLFSSL_CHECK_MEM_ZERO
+    wc_MemZero_Add("wc_X963_KDF tmp", tmp, sizeof(tmp));
+#endif
 
     while (remaining > 0) {
 
@@ -18708,6 +18711,10 @@ int wc_X963_KDF(enum wc_HashType type, const byte* secret, word32 secretSz,
         outIdx += copySz;
     }
 
+    ForceZero(tmp, sizeof(tmp));
+#ifdef WOLFSSL_CHECK_MEM_ZERO
+    wc_MemZero_Check(tmp, sizeof(tmp));
+#endif
     wc_HashFree(hash, type);
 
      WC_FREE_VAR_EX(hash, NULL, DYNAMIC_TYPE_HASHES);
