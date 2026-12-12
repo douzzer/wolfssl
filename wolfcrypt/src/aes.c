@@ -17122,7 +17122,8 @@ int wc_AesCcmEncrypt(Aes* aes, byte* out, const byte* in, word32 inSz,
      * don't allow it here either.
      */
     if (aes == NULL || out == NULL || in == NULL || nonce == NULL
-            || authTag == NULL || nonceSz < 7 || nonceSz > 13) {
+            || authTag == NULL || nonceSz < CCM_NONCE_MIN_SZ
+            || nonceSz > CCM_NONCE_MAX_SZ) {
         return BAD_FUNC_ARG;
     }
 
@@ -17176,7 +17177,8 @@ int  wc_AesCcmDecrypt(Aes* aes, byte* out, const byte* in, word32 inSz,
 
     /* sanity check on arguments */
     if (aes == NULL || out == NULL || in == NULL || nonce == NULL
-            || authTag == NULL || nonceSz < 7 || nonceSz > 13) {
+            || authTag == NULL || nonceSz < CCM_NONCE_MIN_SZ
+            || nonceSz > CCM_NONCE_MAX_SZ) {
         return BAD_FUNC_ARG;
     }
 
@@ -17397,8 +17399,8 @@ int wc_AesCcmEncrypt(Aes* aes, byte* out, const byte* in, word32 inSz,
 
     /* sanity check on arguments */
     if (aes == NULL || (inSz != 0 && (in == NULL || out == NULL)) ||
-        nonce == NULL || authTag == NULL || nonceSz < 7 || nonceSz > 13 ||
-            authTagSz > WC_AES_BLOCK_SIZE)
+        nonce == NULL || authTag == NULL || nonceSz < CCM_NONCE_MIN_SZ ||
+        nonceSz > CCM_NONCE_MAX_SZ || authTagSz > WC_AES_BLOCK_SIZE)
         return BAD_FUNC_ARG;
 
     /* Sanity check on authIn to prevent segfault in xorbuf() where
@@ -17575,8 +17577,8 @@ int  wc_AesCcmDecrypt(Aes* aes, byte* out, const byte* in, word32 inSz,
 
     /* sanity check on arguments */
     if (aes == NULL || (inSz != 0 && (in == NULL || out == NULL)) ||
-        nonce == NULL || authTag == NULL || nonceSz < 7 || nonceSz > 13 ||
-        authTagSz > WC_AES_BLOCK_SIZE)
+        nonce == NULL || authTag == NULL || nonceSz < CCM_NONCE_MIN_SZ ||
+        nonceSz > CCM_NONCE_MAX_SZ || authTagSz > WC_AES_BLOCK_SIZE)
         return BAD_FUNC_ARG;
 
     /* Sanity check on authIn to prevent segfault in xorbuf() where
@@ -19470,7 +19472,7 @@ int wc_AesKeyWrap_ex(Aes *aes, const byte* in, word32 inSz, byte* out,
      * capped at INT_MAX-8 so the returned inSz+8 stays a non-negative int. */
     if (aes == NULL || in == NULL || out == NULL ||
         inSz < 2 * KEYWRAP_BLOCK_SIZE || (inSz % KEYWRAP_BLOCK_SIZE) != 0 ||
-        inSz > 0x7FFFFFFFU - KEYWRAP_BLOCK_SIZE ||
+        inSz > (word32)WC_MAX_SINT_OF(int) - KEYWRAP_BLOCK_SIZE ||
         outSz < inSz + KEYWRAP_BLOCK_SIZE)
         return BAD_FUNC_ARG;
 
@@ -19657,7 +19659,8 @@ int wc_AesKeyUnWrap_ex(Aes *aes, const byte* in, word32 inSz, byte* out,
      * at INT_MAX so the returned inSz-8 stays a non-negative int. */
     if (aes == NULL || in == NULL || out == NULL ||
         inSz < 3 * KEYWRAP_BLOCK_SIZE || (inSz % KEYWRAP_BLOCK_SIZE) != 0 ||
-        inSz > 0x7FFFFFFFU || outSz < inSz - KEYWRAP_BLOCK_SIZE)
+        inSz > (word32)WC_MAX_SINT_OF(int) ||
+        outSz < inSz - KEYWRAP_BLOCK_SIZE)
         return BAD_FUNC_ARG;
 
 #ifdef WOLF_CRYPTO_CB
@@ -19776,7 +19779,7 @@ int wc_AesKeyWrap_Pad_ex(Aes* aes, const byte* in, word32 inSz, byte* out,
     /* inSz capped at INT_MAX-(2*8-1) so rounding up to whole blocks plus the
      * AIV block can't overflow padSz+8; too-small output -> BAD_FUNC_ARG. */
     if (aes == NULL || in == NULL || inSz == 0 || out == NULL ||
-        inSz > 0x7FFFFFFFU - (2 * KEYWRAP_BLOCK_SIZE - 1))
+        inSz > (word32)WC_MAX_SINT_OF(int) - (2 * KEYWRAP_BLOCK_SIZE - 1))
         return BAD_FUNC_ARG;
 
     /* n = ceil(m/8) padded blocks; output is (n+1) blocks */
@@ -19890,7 +19893,8 @@ int wc_AesKeyUnWrap_Pad_ex(Aes* aes, const byte* in, word32 inSz, byte* out,
      * returned MLI stays a non-negative int; too-small output -> BAD_FUNC_ARG. */
     if (aes == NULL || in == NULL || out == NULL ||
         inSz < 2 * KEYWRAP_BLOCK_SIZE || (inSz % KEYWRAP_BLOCK_SIZE) != 0 ||
-        inSz > 0x7FFFFFFFU || outSz < inSz - KEYWRAP_BLOCK_SIZE)
+        inSz > (word32)WC_MAX_SINT_OF(int) ||
+        outSz < inSz - KEYWRAP_BLOCK_SIZE)
         return BAD_FUNC_ARG;
 
 #ifdef WOLF_CRYPTO_CB
