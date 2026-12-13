@@ -17032,7 +17032,8 @@ int wc_AesGcmEncrypt_ex(Aes* aes, byte* out, const byte* in, word32 sz,
 
     if (aes == NULL || (sz != 0 && (in == NULL || out == NULL)) ||
         ivOut == NULL || ivOutSz != aes->nonceSz ||
-        (authIn == NULL && authInSz != 0)) {
+        (authIn == NULL && authInSz != 0) || sz > WC_MAX_INPUT_SZ ||
+        authInSz > WC_MAX_INPUT_SZ) {
 
         ret = BAD_FUNC_ARG;
     }
@@ -17951,7 +17952,8 @@ int wc_AesCcmEncrypt_ex(Aes* aes, byte* out, const byte* in, word32 sz,
         (in == NULL && sz != 0) ||
         ivOut == NULL ||
         (authIn == NULL && authInSz != 0) ||
-        (ivOutSz != aes->nonceSz)) {
+        (ivOutSz != aes->nonceSz) || sz > WC_MAX_INPUT_SZ ||
+        authInSz > WC_MAX_INPUT_SZ) {
 
         ret = BAD_FUNC_ARG;
     }
