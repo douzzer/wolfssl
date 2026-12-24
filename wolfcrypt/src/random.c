@@ -555,7 +555,6 @@ static WC_MAYBE_UNUSED WC_INLINE int rng_lock_required_check(const WC_RNG* rng)
 #endif /* WC_RNG_HAVE_LOCK */
 }
 
-#if !FIPS_VERSION3_GE(7,0,0)
 /* Read-only accessor for the RNG health status (enum wc_RngHealthState).
  * Returns the status, or BAD_FUNC_ARG for a NULL rng. */
 int wc_RNG_GetStatus(const WC_RNG* rng)
@@ -564,10 +563,9 @@ int wc_RNG_GetStatus(const WC_RNG* rng)
         return BAD_FUNC_ARG;
     return (int)rng->status;
 }
-#endif
 
 /* Return code for the RNG health status: 0 only when the DRBG is in service. */
-static int RngStatus(const WC_RNG *rng) {
+int wc_RNG_Status(const WC_RNG *rng) {
     if (rng == NULL)
         return BAD_FUNC_ARG;
     switch (rng->status) {
@@ -585,17 +583,12 @@ static int RngStatus(const WC_RNG *rng) {
     /* not reached */
 }
 
-#if !FIPS_VERSION3_GE(7,0,0)
-int wc_RNG_Status(const WC_RNG *rng)
-{
-    return RngStatus(rng);
-}
-#endif
+#define RngStatus wc_RNG_Status
 
 /* Returns 1 if rng has an instantiated DRBG, else 0.  An in-service WC_RNG can
  * lack one: _InitRng() in HAVE_INTEL_RDRAND configurations bypasses DRBG
  * instantiation when the CPU has RDRAND (). */
-static int RngDrbgPresent(const WC_RNG* rng)
+int wc_RNG_DRBG_Present(const WC_RNG* rng)
 {
     if (rng == NULL)
         return 0;
@@ -610,11 +603,7 @@ static int RngDrbgPresent(const WC_RNG* rng)
     return 0;
 }
 
-#if !FIPS_VERSION3_GE(7,0,0)
-int wc_RNG_DRBG_Present(const WC_RNG* rng)
-{
-    return RngDrbgPresent(rng);
-}
+#define RngDrbgPresent wc_RNG_DRBG_Present
 
 /* Post-init flag policy, shared by wc_RNG_{Set,Clear}Flags(): a flag RMW is
  * legal only under exclusive ownership -- the same precondition as the
@@ -687,7 +676,6 @@ int wc_RNG_GetFlags(const WC_RNG* rng, word32 *flags)
     *flags = rng->flags;
     return 0;
 }
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
 
 #ifdef WC_RNG_HAVE_POOL
 static WARN_UNUSED_RESULT int PoolPurge(WC_RNG* rng);
@@ -711,13 +699,9 @@ static WARN_UNUSED_RESULT int PoolPurge(WC_RNG* rng);
 
 #endif
 
-#if !FIPS_VERSION3_GE(7,0,0)
 static WC_MAYBE_UNUSED int rng_entropy_event_propagate(WC_RNG* rng);
-#endif
-static int RngNeedsRecovery(WC_RNG* rng);
-#if defined(HAVE_HASHDRBG) && !defined(CUSTOM_RAND_GENERATE_BLOCK)
-static int RngReseedNow(WC_RNG* rng, const byte* addIn, word32 addInSz);
-#endif
+#define RngNeedsRecovery wc_RNG_entropy_needs_recovery
+#define RngReseedNow wc_RNG_DRBG_Reseed_Now
 
 /* A seeding operation captures the PID before acquiring material, as it does
  * the entropy epoch, and stamps the captured value at completion: a fork in
@@ -1681,7 +1665,6 @@ static WARN_UNUSED_RESULT int Hash_DRBG_Reseed(WC_RNG* rng, const byte* seed,
     return ret;
 }
 
-#if !FIPS_VERSION3_GE(7,0,0)
 int wc_RNG_DRBG_Reseed_AddIn(WC_RNG* rng, const byte* seed, word32 seedSz,
                              const byte *addIn, word32 addInSz)
 {
@@ -1789,14 +1772,31 @@ int wc_RNG_DRBG_Reseed_AddIn(WC_RNG* rng, const byte* seed, word32 seedSz,
     return ret;
 }
 
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
-
+/* Without RBGC, wc_RNG_DRBG_Reseed() has identical semantics in FIPS 7.1 as in
+ * 7.0.  With RBGC, the provenance tracking is leveraged to transparently
+ * accommodate RNGs born user-seeded, avoiding unwanted primary seeding.  Note
+ * that FIPS forces WC_RNG_RBGC_STRATUM_IMMUTABLE -- with RBGC, user seeding of
+ * FIPS-compliant (properly seeded) RNGs is structurally impossible.
+ */
 int wc_RNG_DRBG_Reseed(WC_RNG* rng, const byte* seed, word32 seedSz) {
-#if FIPS_VERSION3_GE(7,0,0)
+#if defined(HAVE_FIPS) && !defined(WC_RNG_HAVE_RBGC)
     /* Entropy comes from the module's own source; seed is additional input
      * only (SP 800-90Ar1 sec 9.2). */
     return RngReseedNow(rng, seed, seedSz);
-#else
+#elif defined(HAVE_FIPS) && defined(WC_RNG_HAVE_RBGC)
+    if (rng == NULL)
+        return BAD_FUNC_ARG;
+    if (rng->RBGCStratum >= WC_RNG_RBGC_USER_SEED_STRATUM) {
+        /* The rng is not FIPS-compliant -- do not impose FIPS dynamics on it. */
+        return wc_RNG_DRBG_Reseed_AddIn(rng, seed, seedSz, NULL, 0);
+    }
+    else {
+        /* Entropy comes from the module's own source; seed is additional input
+         * only (SP 800-90Ar1 sec 9.2). */
+        return RngReseedNow(rng, seed, seedSz);
+    }
+#else /* !HAVE_FIPS */
+    /* legacy user seeded RNG. */
     return wc_RNG_DRBG_Reseed_AddIn(rng, seed, seedSz, NULL, 0);
 #endif
 }
@@ -1868,7 +1868,6 @@ int wc_RNG_DRBG_GetReseedCtr(const WC_RNG* rng,
     wc_static_assert((WC_RESEED_INTERVAL) <= 0xFFFFFFFFUL);
 #endif
 
-#if !FIPS_VERSION3_GE(7,0,0)
 /* Mark rng due for reseed: the next generate operation reseeds from the
  * module's built-in or registered seed source before producing output (see also
  * wc_RNG_DRBG_Reseed_Now()).  This can only shorten the current seed's
@@ -1914,7 +1913,6 @@ int wc_RNG_DRBG_ScheduleReseed(WC_RNG* rng)
     RngAutoLockExit(rng);
     return ret;
 }
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
 
 /* Generic byte-array helper -- shared by both SHA-256 and SHA-512 DRBG
  * cores. Lives outside the NO_SHA256 guard so SHA-512-only builds
@@ -2994,7 +2992,6 @@ static int Hash512_DRBG_Uninstantiate(DRBG_SHA512_internal* drbg)
 
 #endif /* WOLFSSL_DRBG_SHA512 */
 
-#if !FIPS_VERSION3_GE(7,0,0)
 /* Uncredited stirring, per SP 800-90A 10.1.1.4 generate with additional_input
  * (step 2: V += Hash(0x02 || V || additional_input)).  The generate is
  * zero-length: Hash_gen() and Hash512_gen() run one Hashgen iteration and
@@ -3105,7 +3102,6 @@ int wc_RNG_DRBG_Stir(WC_RNG* rng, const byte* seed, word32 seedSz)
 {
     return wc_RNG_DRBG_Stir_AddIn(rng, seed, seedSz, NULL, 0);
 }
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
 
 /* SP800-90B 4.4 health tests run over conditioned seed material, which makes
  * them the developer-defined additional tests 4.3 Req 1c allows: 4.2 puts the
@@ -4502,8 +4498,7 @@ void wc_rng_free(WC_RNG* rng)
     }
 }
 
-#if defined(HAVE_HASHDRBG) && \
-    (!FIPS_VERSION3_GE(7,0,0) || defined(WC_RNG_HAVE_GLOBAL_FALLBACK_RNG))
+#ifdef HAVE_HASHDRBG
 /* The strength floor on caller-supplied seed material at the public user-seed
  * entry points.  Without WC_RNG_INIT_FLAG_TEST_USER_SEED every supplied byte
  * is DRBG input (the copy offset is the instantiate offset), so the floor is
@@ -4520,7 +4515,7 @@ static WC_INLINE word32 UserSeedSzFloor(word32 flags)
 #endif
     return (word32)WC_DRBG_SEED_SZ;
 }
-#endif /* HAVE_HASHDRBG && (!FIPS v7 || GLOBAL_FALLBACK_RNG) */
+#endif /* HAVE_HASHDRBG */
 
 #if FIPS_VERSION3_GE(7,0,0) && defined(HAVE_HASHDRBG)
 /* Start a WC_RNG from a fixed seed so a known answer test gets the same answer
@@ -4595,7 +4590,6 @@ int wc_InitRngNonce_ex2(WC_RNG* rng, const byte* nonce, word32 nonceSz,
                     heap, devId, NULL, flags);
 }
 
-#if !FIPS_VERSION3_GE(7,0,0)
 int wc_InitRngNonce_UserSeed(WC_RNG* rng,
                              const byte* seed, word32 seedSz,
                              const byte* nonce, word32 nonceSz,
@@ -4628,7 +4622,6 @@ int wc_InitRngNonce_UserSeed(WC_RNG* rng,
                     heap, devId, NULL, flags);
 #endif
 }
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
 
 static WC_MAYBE_UNUSED int RngGenerateFailure(WC_RNG* rng, int ret)
 {
@@ -5345,7 +5338,6 @@ int wc_RNG_lock_clear_extra(WC_RNG* rng, WC_RNG_lock_arg_t extra_bits)
 }
 #endif /* WC_RNG_HAVE_LOCK */
 
-#if !FIPS_VERSION3_GE(7,0,0)
 WOLFSSL_API int wc_RNG_invalidate_entropy(WC_RNG* rng) {
     int ret = 0;
     word32 status_at_start;
@@ -5541,9 +5533,8 @@ static WC_MAYBE_UNUSED int rng_entropy_event_propagate(WC_RNG* rng)
     else
         return ret;
 }
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
 
-static int RngNeedsRecovery(WC_RNG* rng) {
+WOLFSSL_API int wc_RNG_entropy_needs_recovery(WC_RNG* rng) {
     int ret;
     if (rng == NULL)
         return BAD_FUNC_ARG;
@@ -5583,12 +5574,6 @@ static int RngNeedsRecovery(WC_RNG* rng) {
 
     return 0;
 }
-
-#if !FIPS_VERSION3_GE(7,0,0)
-WOLFSSL_API int wc_RNG_entropy_needs_recovery(WC_RNG* rng) {
-    return RngNeedsRecovery(rng);
-}
-#endif
 
 #ifdef WC_RNG_HAVE_FREE_HOOK
 /* This routine is used for mitigation of RNG cloning events, particularly by
@@ -6478,7 +6463,7 @@ static WARN_UNUSED_RESULT int PollAndReSeed(WC_RNG* rng, const byte* additional,
     devId = rng->devId;
 #endif
 
-#if FIPS_VERSION3_GE(7,0,0)
+#if FIPS_VERSION3_GE(7,0,0) && !defined(WOLFSSL_KERNEL_MODE)
     /* A forked or VM-restored copy of the state has no reseed runway: if
      * this reseed fails, the instance is condemned. */
   #if defined(HAVE_GETPID) && !defined(WOLFSSL_NO_GETPID)
@@ -6490,6 +6475,13 @@ static WARN_UNUSED_RESULT int PollAndReSeed(WC_RNG* rng, const byte* additional,
         rng->reseedCtr = (wc_drbg_reseed_ctr_t)WC_RESEED_INTERVAL;
   #endif
 #else
+    /* Check for entropy events -- on VM fork and resume events, this
+     * immediately purges state and inhibits output unless/until successful
+     * reseed.  It does not induce condemnation of the RNG on transient reseed
+     * failure -- entropy events in kernel mode can implicate hundreds or even
+     * thousands of RNGs, some of which are owned by applications that do not
+     * know how to recover them.
+     */
     ret = rng_entropy_event_propagate(rng);
     if ((ret != 0) && (ret != WC_NO_ERR_TRACE(NEEDS_RECOVERY_E)))
         return ret;   /* delivery failed: condemned, verdict via
@@ -6737,7 +6729,7 @@ out:
  *
  * The caller must hold exclusive access to rng, as for all WC_RNG operations.
  */
-static int RngReseedNow(WC_RNG* rng, const byte* addIn, word32 addInSz)
+int wc_RNG_DRBG_Reseed_Now(WC_RNG* rng, const byte* addIn, word32 addInSz)
 {
     int ret;
 
@@ -6775,12 +6767,6 @@ static int RngReseedNow(WC_RNG* rng, const byte* addIn, word32 addInSz)
 
     RngAutoLockExit(rng);
     return ret;
-}
-
-#if !FIPS_VERSION3_GE(7,0,0)
-int wc_RNG_DRBG_Reseed_Now(WC_RNG* rng, const byte* addIn, word32 addInSz)
-{
-    return RngReseedNow(rng, addIn, addInSz);
 }
 
 /* wc_RNG_DRBG_Reseed_Now_Primary() allows SP 800-90A prediction resistant
@@ -6824,7 +6810,6 @@ int wc_RNG_DRBG_Reseed_Now_Primary(WC_RNG* rng,
     return ret;
 #endif /* WC_RNG_HAVE_LOCK || SINGLE_THREADED */
 }
-#endif /* !FIPS_VERSION3_GE(7,0,0) */
 
 #ifdef WC_RNG_HAVE_NEXT_SEED
 
