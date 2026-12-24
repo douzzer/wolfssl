@@ -32300,7 +32300,15 @@ static wc_test_ret_t rng_seed_verdict_test(void)
         { WC_NO_ERR_TRACE(BUSY_E), WC_NO_ERR_TRACE(BUSY_E) },
         { WC_NO_ERR_TRACE(ENTROPY_RT_E), WC_NO_ERR_TRACE(ENTROPY_RT_E) },
         { WC_NO_ERR_TRACE(ENTROPY_APT_E), WC_NO_ERR_TRACE(ENTROPY_APT_E) },
-#if FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(8,0,0)
+/* The flattening below rides the RBGC'less v7.0 compat pairing
+ * (rng_bank.h forces !WC_RNG_HAVE_RBGC there), observed on the 7v0
+ * kernel leg -- it is not wrapper policy (RngResult() remaps only
+ * DRBG_CONT_FIPS_E) and not a random.c generation difference (every
+ * 7.x pairing carries the modern random.c).  Every RBGC-bearing
+ * pairing percolates the permanent codes verbatim, so key on the
+ * attestation, not the FIPS version. */
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && \
+    FIPS_VERSION3_LT(8,0,0) && !defined(WC_RNG_HAVE_RBGC)
         { WC_NO_ERR_TRACE(ENTROPY_RT_PERMANENT_E),
           WC_NO_ERR_TRACE(RNG_FAILURE_E) },
         { WC_NO_ERR_TRACE(ENTROPY_APT_PERMANENT_E),
