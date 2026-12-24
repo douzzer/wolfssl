@@ -32247,16 +32247,26 @@ static wc_test_ret_t rng_drbg_flavor_flags_test(void)
 #define rng_drbg_flavor_flags_test() ((wc_test_ret_t)0)
 #endif /* !HAVE_SELFTEST && (!HAVE_FIPS || FIPS v7+) */
 
-/* Through the v7 service wrappers, successful wc_InitRngNonce_UserSeed()
- * and every output-producing or seed-credit-mutating service on an
- * instance left at the user-seed stratum carry the caller-seeded
- * non-approval indicator (CallerSeedResult() / UserStratumResult()):
- * the operative seed provenance is the caller's. */
-#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(8,0,0) && \
+/* The covered classic RNG services -- wc_RNG_GenerateBlock(),
+ * wc_RNG_GenerateByte(), wc_RNG_DRBG_Reseed() -- consult the instance's
+ * stratum in the v7.x wrappers (fips.c RngSeedResult(), SP 800-90Ar1 sec
+ * 8.6.5) and deliver the caller-seeded non-approval indicator on an
+ * instance at the user-seed stratum. */
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && \
     defined(WC_HAVE_FIPS_INDICATOR) && !defined(FIPS_NO_WRAPPERS)
     #define USER_SEED_SVC_OK WC_FIPS_NOT_APPROVED
 #else
     #define USER_SEED_SVC_OK 0
+#endif
+/* The RNG-expansion entry points: where the service layer covers
+ * wc_InitRngNonce_UserSeed() -- attested by the fips.h rename -- the
+ * establishing call itself delivers the indicator; where it doesn't yet,
+ * the call goes direct and returns 0. */
+#if defined(HAVE_FIPS) && defined(WC_HAVE_FIPS_INDICATOR) && \
+    !defined(FIPS_NO_WRAPPERS) && defined(wc_InitRngNonce_UserSeed)
+    #define USER_SEED_INIT_OK WC_FIPS_NOT_APPROVED
+#else
+    #define USER_SEED_INIT_OK 0
 #endif
 
 #if defined(HAVE_HASHDRBG) && !defined(CUSTOM_RAND_GENERATE_BLOCK) && \
@@ -32504,7 +32514,7 @@ static wc_test_ret_t rng_entropy_hold_test(void)
                                        (word32)sizeof(user_seed),
                                        NULL, 0, NULL, 0,
                                        HEAP_HINT, devId, 0);
-        if (ret != USER_SEED_SVC_OK)
+        if (ret != USER_SEED_INIT_OK)
             return WC_TEST_RET_ENC_EC(ret);
         ret = wolfCrypt_SetStatus_fips(WC_NO_ERR_TRACE(ENTROPY_RT_E));
         if (ret != 0)
@@ -33416,7 +33426,7 @@ WOLFSSL_TEST_SUBROUTINE wc_test_ret_t random_test(void)
                                            (word32)WC_DRBG_SEED_BUF_SIZE,
                                            NULL, 0, NULL, 0, HEAP_HINT, devId,
                                            WC_RNG_INIT_FLAG_TEST_USER_SEED);
-            if (ret != USER_SEED_SVC_OK) {
+            if (ret != USER_SEED_INIT_OK) {
                 lret = WC_TEST_RET_ENC_EC(ret);
                 break;
             }
@@ -38235,7 +38245,7 @@ WOLFSSL_TEST_SUBROUTINE wc_test_ret_t rng_drbg_rbgc_test(void)
                                            NULL, 0,
                                            NULL, 0, HEAP_HINT, RNG_DRBG_DEVID,
                                            WC_RNG_INIT_FLAG_NONE);
-        if (api_ret != USER_SEED_SVC_OK)
+        if (api_ret != USER_SEED_INIT_OK)
             ERROR_OUT(WC_TEST_RET_ENC_EC(api_ret), out);
         api_ret = wc_RNG_DRBG_GetRBGCStratum(&u_seed);
         if (api_ret != WC_RNG_RBGC_USER_SEED_STRATUM) {
@@ -40134,7 +40144,7 @@ WOLFSSL_TEST_SUBROUTINE wc_test_ret_t rng_lifecycle_test(void)
                                            NULL, 0, NULL, 0, HEAP_HINT,
                                            RNG_DRBG_DEVID,
                                            WC_RNG_INIT_FLAG_NO_PRIMARY_SEED);
-        if (api_ret != USER_SEED_SVC_OK)
+        if (api_ret != USER_SEED_INIT_OK)
             api_ret = WC_TEST_RET_ENC_EC(api_ret);
         else
             api_ret = 0;
