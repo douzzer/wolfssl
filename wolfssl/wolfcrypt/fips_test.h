@@ -148,6 +148,11 @@ WOLFSSL_API const char* wolfCrypt_GetRawComputedHash_fips(void);
 
 WOLFSSL_LOCAL int DoPOST(char* base16_hash, int base16_hashSz);
 WOLFSSL_LOCAL int DoCAST(int type);
+#if FIPS_VERSION3_GE(7,1,0)
+/* DoCAST() with rerun-ness as a parameter: with rerun set (a re-run of a
+ * passed CAST, IG 10.3.E Res. 5), DoCAST_ex() stores nothing. */
+WOLFSSL_LOCAL int DoCAST_ex(int type, int rerun);
+#endif
 WOLFSSL_LOCAL int DoKnownAnswerTests(char* base16_hash, int base16_hashSz); /* FIPSv1 and FIPSv2 */
 
 WOLFSSL_API int wc_RunCast_fips(int type);
