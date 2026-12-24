@@ -240,6 +240,10 @@
  * arm (canonical -> legacy) and the legacy macro / inline aliases. */
 #include <wolfssl/wolfcrypt/dilithium.h>
 #include <wolfssl/wolfcrypt/hash.h>
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    #include <wolfssl/wolfcrypt/fips_test.h>
+#endif
 #include <wolfssl/wolfcrypt/sha3.h>
 #include <wolfssl/wolfcrypt/cpuid.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
@@ -12815,8 +12819,19 @@ static int mldsa_pct(wc_MlDsaKey* key)
         DYNAMIC_TYPE_MLDSA, ret = MEMORY_E);
 
     if (ret == 0) {
+        #ifdef WC_FIPS_HAVE_TAINT_TRACKING
+        {
+            /* internal deterministic/fixture use of the raising
+             * service: neither indicates nor marks */
+            WC_FIPS_KEY_TAINT_FIXTURE_PRE(key, taint_mark);
+            ret = wc_MlDsaKey_SignCtxWithSeed(key, NULL, 0, pct_sig, &pct_sigSz,
+                pct_msg, sizeof(pct_msg), pct_seed);
+            WC_FIPS_KEY_TAINT_FIXTURE_POST(key, taint_mark, ret);
+        }
+        #else
         ret = wc_MlDsaKey_SignCtxWithSeed(key, NULL, 0, pct_sig, &pct_sigSz,
             pct_msg, sizeof(pct_msg), pct_seed);
+        #endif
     }
     if (ret == 0) {
         ret = wc_MlDsaKey_VerifyCtx(key, pct_sig, pct_sigSz, NULL, 0, pct_msg,
@@ -16793,6 +16808,12 @@ int wc_MlDsaKey_MakeKey(wc_MlDsaKey* key, WC_RNG* rng)
             ret = BAD_STATE_E;
         }
         else {
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+            /* The old SSP is being replaced: retire its mark before the
+             * keygen's pairwise consistency test consults it through the
+             * verify service. */
+            WC_FIPS_KEY_TAINT_CLEAR(key);
+#endif
             /* Make the key. */
             ret = mldsa_make_key(key, rng);
         }
@@ -16801,6 +16822,11 @@ int wc_MlDsaKey_MakeKey(wc_MlDsaKey* key, WC_RNG* rng)
 
     /* No key-pair test here: mldsa_key_from_seed_checked(), reached from
      * mldsa_make_key() above, runs it whenever the build tests key pairs. */
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0)
+        WC_FIPS_KEY_TAINT_CLEAR(key); /* approved re-genesis */
+#endif
 
     return ret;
 }
@@ -16898,7 +16924,23 @@ static int mldsa_key_from_seed_dev(wc_MlDsaKey* key, const byte* seed,
 
 int wc_MlDsaKey_MakeKeyFromSeed(wc_MlDsaKey* key, const byte* seed)
 {
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    int taint_ret;
+    /* The old SSP is being replaced: retire its mark before the keygen's
+     * pairwise consistency test consults it through the verify service. */
+    WC_FIPS_KEY_TAINT_CLEAR(key);
+    taint_ret = mldsa_key_from_seed_dev(key, seed, 1);
+    if (taint_ret == 0) {
+        /* Caller-supplied seed is a non-approved establishment: the SSP
+         * carries the provenance mark, and the establishing service itself
+         * returns the indication. */
+        WC_FIPS_KEY_TAINT_SET(key, WC_FIPS_TAINT_GENESIS);
+        taint_ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+    return taint_ret;
+#else
     return mldsa_key_from_seed_dev(key, seed, 1);
+#endif
 }
 
 #ifdef WC_MLDSA_HAVE_MAKE_PUBLIC_KEY
@@ -17397,6 +17439,9 @@ int wc_MlDsaKey_MakePublicKey(wc_MlDsaKey* key)
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
     return ret;
 }
 #endif /* WC_MLDSA_HAVE_MAKE_PUBLIC_KEY */
@@ -17498,6 +17543,10 @@ int wc_MlDsaKey_SignCtx(wc_MlDsaKey* key, const byte* ctx, byte ctxLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
+
     return ret;
 }
 
@@ -17564,6 +17613,10 @@ int wc_MlDsaKey_Sign(wc_MlDsaKey* key, byte* sig, word32 *sigLen,
         ret = mldsa_sign_msg(key, rng, msg, msgLen, sig, sigLen);
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
 
     return ret;
 }
@@ -17635,6 +17688,10 @@ int wc_MlDsaKey_SignCtxHash(wc_MlDsaKey* key, const byte* ctx, byte ctxLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
+
     return ret;
 }
 
@@ -17693,6 +17750,15 @@ int wc_MlDsaKey_SignCtxWithSeed(wc_MlDsaKey* key, const byte* ctx, byte ctxLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0) {
+        /* an externally supplied signing seed is a non-approved service and
+         * a key-extraction vector: the service returns the indication and
+         * the key carries the exposure mark */
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+    WC_FIPS_KEY_TAINT_USED(key, ret, WC_FIPS_TAINT_EXPOSURE);
+#endif
     return ret;
 }
 
@@ -17744,6 +17810,15 @@ int wc_MlDsaKey_SignWithSeed(wc_MlDsaKey* key, byte* sig, word32 *sigLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0) {
+        /* an externally supplied signing seed is a non-approved service and
+         * a key-extraction vector: the service returns the indication and
+         * the key carries the exposure mark */
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+    WC_FIPS_KEY_TAINT_USED(key, ret, WC_FIPS_TAINT_EXPOSURE);
+#endif
     return ret;
 }
 #endif /* WOLFSSL_MLDSA_NO_CTX */
@@ -17796,6 +17871,15 @@ int wc_MlDsaKey_SignCtxHashWithSeed(wc_MlDsaKey* key, const byte* ctx,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0) {
+        /* an externally supplied signing seed is a non-approved service and
+         * a key-extraction vector: the service returns the indication and
+         * the key carries the exposure mark */
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+    WC_FIPS_KEY_TAINT_USED(key, ret, WC_FIPS_TAINT_EXPOSURE);
+#endif
     return ret;
 }
 
@@ -17856,6 +17940,15 @@ int wc_MlDsaKey_SignMuWithSeed(wc_MlDsaKey* key, byte* sig, word32 *sigLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0) {
+        /* an externally supplied signing seed is a non-approved service and
+         * a key-extraction vector: the service returns the indication and
+         * the key carries the exposure mark */
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+    WC_FIPS_KEY_TAINT_USED(key, ret, WC_FIPS_TAINT_EXPOSURE);
+#endif
     return ret;
 }
 #endif /* !WOLFSSL_MLDSA_NO_SIGN */
@@ -17956,6 +18049,9 @@ int wc_MlDsaKey_VerifyCtx(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
     return ret;
 }
 
@@ -18029,6 +18125,9 @@ int wc_MlDsaKey_Verify(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
     return ret;
 }
 #endif /* WOLFSSL_MLDSA_NO_CTX */
@@ -18105,6 +18204,9 @@ int wc_MlDsaKey_VerifyCtxHash(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
     return ret;
 }
 
@@ -18192,6 +18294,9 @@ int wc_MlDsaKey_VerifyMu(wc_MlDsaKey* key, const byte* sig, word32 sigLen,
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
     return ret;
 }
 #endif /* WOLFSSL_MLDSA_NO_VERIFY */
@@ -19222,6 +19327,10 @@ int wc_MlDsaKey_CheckKey(wc_MlDsaKey* key)
     }
 #endif /* WOLF_CRYPTO_CB_ONLY_MLDSA */
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
+
     return ret;
 }
 #endif /* WOLFSSL_MLDSA_CHECK_KEY */
@@ -19272,6 +19381,9 @@ int wc_MlDsaKey_ExportPubRaw(wc_MlDsaKey* key, byte* out, word32* outLen)
         XMEMCPY(out, key->p, *outLen);
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
     return ret;
 }
 
@@ -19419,6 +19531,10 @@ int wc_MlDsaKey_ImportPubRaw(wc_MlDsaKey* key, const byte* in, word32 inLen)
         key->pubKeySet = 1;
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0)
+        WC_FIPS_KEY_TAINT_CLEAR(key); /* approved re-genesis */
+#endif
     return ret;
 }
 
@@ -19653,6 +19769,11 @@ int wc_MlDsaKey_ImportPrivRaw(wc_MlDsaKey* key, const byte* priv, word32 privSz)
         ret = mldsa_set_priv_key(priv, privSz, key);
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0)
+        WC_FIPS_KEY_TAINT_CLEAR(key); /* re-genesis by entry */
+#endif
+
     return ret;
 }
 
@@ -19693,6 +19814,11 @@ int wc_MlDsaKey_ImportKey(wc_MlDsaKey* key, const byte* priv, word32 privSz,
         ret = mldsa_set_priv_key(priv, privSz, key);
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0)
+        WC_FIPS_KEY_TAINT_CLEAR(key); /* re-genesis by entry */
+#endif
+
     return ret;
 }
 #endif /* WOLFSSL_MLDSA_PUBLIC_KEY */
@@ -19723,6 +19849,11 @@ int wc_MlDsaKey_ExportPrivRaw(wc_MlDsaKey* key, byte* out,
     if ((ret == 0) && (!key->prvKeySet)) {
         ret = BAD_FUNC_ARG;
     }
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* a marked key's private material never leaves the boundary */
+    if ((ret == 0) && WC_FIPS_KEY_EXPORT_REFUSED(key))
+        ret = WC_NO_ERR_TRACE(FIPS_BAD_VALUE_E);
+#endif
 
     if (ret == 0) {
         privLen = wc_MlDsaKey_Size(key);
@@ -19743,6 +19874,10 @@ int wc_MlDsaKey_ExportPrivRaw(wc_MlDsaKey* key, byte* out,
         /* Copy private key out. */
         XMEMCPY(out, key->k, (size_t)privLen);
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
 
     return ret;
 }
@@ -19816,6 +19951,11 @@ int wc_MlDsaKey_ExportKey(wc_MlDsaKey* key, byte* priv, word32 *privSz,
     if (ret == 0) {
         ret = mldsa_check_key_pair(key);
     }
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* a marked key's private material never leaves the boundary */
+    if ((ret == 0) && WC_FIPS_KEY_EXPORT_REFUSED(key))
+        ret = WC_NO_ERR_TRACE(FIPS_BAD_VALUE_E);
+#endif
     if (ret == 0) {
         /* The private key is set, so the level is and both sizes are
          * positive. */
@@ -19832,6 +19972,10 @@ int wc_MlDsaKey_ExportKey(wc_MlDsaKey* key, byte* priv, word32 *privSz,
         XMEMCPY(priv, key->k, (size_t)privLen);
         XMEMCPY(pub, key->p, (size_t)pubLen);
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(key, ret);
+#endif
 
     return ret;
 }
@@ -20128,6 +20272,11 @@ int wc_MlDsaKey_PrivateKeyDecode(wc_MlDsaKey* key, const byte* input,
     (void)seed;
     (void)pubKey;
     (void)pubKeyLen;
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0)
+        WC_FIPS_KEY_TAINT_CLEAR(key); /* approved re-genesis */
+#endif
 
     return ret;
 }
@@ -20528,6 +20677,10 @@ int wc_MlDsaKey_PublicKeyDecode(wc_MlDsaKey* key, const byte* input,
             }
         }
     }
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if (ret == 0)
+        WC_FIPS_KEY_TAINT_CLEAR(key); /* approved re-genesis */
+#endif
     return ret;
 }
 
@@ -20558,6 +20711,12 @@ int wc_MlDsaKey_PublicKeyToDer(wc_MlDsaKey* key, byte* output, word32 len,
     if (key == NULL) {
         ret = BAD_FUNC_ARG;
     }
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* a marked key leaves only as a raw public key carrying the indication,
+     * never in a certifiable DER form */
+    if ((ret == 0) && WC_FIPS_KEY_EXPORT_REFUSED(key))
+        ret = WC_NO_ERR_TRACE(FIPS_BAD_VALUE_E);
+#endif
 
     if (ret == 0) {
         /* Get OID and length for level. */
@@ -20644,6 +20803,11 @@ int wc_MlDsaKey_KeyToDer(wc_MlDsaKey* key, byte* output, word32 len)
     else {
         ret = mldsa_check_key_pair(key);
     }
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* a marked key's private material never leaves the boundary */
+    if ((ret == 0) && WC_FIPS_KEY_EXPORT_REFUSED(key))
+        ret = WC_NO_ERR_TRACE(FIPS_BAD_VALUE_E);
+#endif
     if (ret == 0) {
         /* Create DER for level. */
     #if defined(WOLFSSL_MLDSA_FIPS204_DRAFT)
@@ -20699,6 +20863,12 @@ int wc_MlDsaKey_KeyToDer(wc_MlDsaKey* key, byte* output, word32 len)
 int wc_MlDsaKey_PrivateKeyToDer(wc_MlDsaKey* key, byte* output, word32 len)
 {
     int ret = WC_NO_ERR_TRACE(BAD_FUNC_ARG);
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* a marked key's private material never leaves the boundary */
+    if ((key != NULL) && WC_FIPS_KEY_EXPORT_REFUSED(key))
+        return WC_NO_ERR_TRACE(FIPS_BAD_VALUE_E);
+#endif
 
     /* Validate parameters and check private key set. */
     if ((key != NULL) && key->prvKeySet) {

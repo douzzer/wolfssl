@@ -176,6 +176,10 @@ block cipher mechanism that uses n-bit binary string parameter key with 128-bits
 
 #include <wolfssl/wolfcrypt/aes.h>
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    #include <wolfssl/wolfcrypt/fips_test.h>
+#endif
+
 #ifdef WOLFSSL_AESNI
 #include <wmmintrin.h>
 #include <emmintrin.h>
@@ -246,6 +250,17 @@ void wc_free_aligned(void* p, void* heap, int type)
         ForceZero((aes)->gcm.H, sizeof((aes)->gcm.H))
 #else
     #define WC_AES_GCM_WIPE_H(aes) WC_DO_NOTHING
+#endif
+
+/* A plain AES key drops the GCM key. Only streaming builds can refuse GCM
+ * without one, so only they wipe H. */
+#ifdef WOLFSSL_AESGCM_STREAM
+    #define WC_AES_GCM_DROP_KEY(aes) do { \
+            WC_AES_GCM_UNKEY(aes); \
+            WC_AES_GCM_WIPE_H(aes); \
+        } while (0)
+#else
+    #define WC_AES_GCM_DROP_KEY(aes) WC_DO_NOTHING
 #endif
 
 #if defined(__aarch64__) && defined(WOLFSSL_ARMASM)
@@ -5534,6 +5549,7 @@ static WARN_UNUSED_RESULT int wc_AesDecrypt(Aes* aes, const byte* inBlock,
         }
     #endif
 
+        WC_AES_GCM_DROP_KEY(aes);
         return AesSetKey(aes, userKey, keylen, iv, dir);
     }
 
@@ -5680,6 +5696,7 @@ static WARN_UNUSED_RESULT int wc_AesDecrypt(Aes* aes, const byte* inBlock,
         }
     #endif
 
+        WC_AES_GCM_DROP_KEY(aes);
         return AesSetKey(aes, userKey, keylen, iv, dir);
     }
 
@@ -6092,10 +6109,14 @@ static void AesSetKey_C(Aes* aes, const byte* key, word32 keySz, int dir)
             return BAD_FUNC_ARG;
 
         aes->keyInstalled = 0;
+        WC_AES_GCM_DROP_KEY(aes);
         ret = AesSetKeyLocal_body(aes, userKey, keylen, iv, dir, checkKeyLen,
             &devOwned);
         if (ret == 0) {
             aes->keyInstalled = 1;
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+            WC_FIPS_KEY_TAINT_CLEAR(aes); /* approved re-genesis */
+#endif
         }
         else {
             /* Erase the software key schedule after a failed setup. */
@@ -6919,6 +6940,9 @@ int wc_AesSetIV(Aes* aes, const byte* iv)
             VECTOR_REGISTERS_PUSH;
             ret = wc_AesEncrypt(aes, in, out);
             VECTOR_REGISTERS_POP;
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+            ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
             return ret;
         }
 
@@ -6957,6 +6981,9 @@ int wc_AesSetIV(Aes* aes, const byte* iv)
             VECTOR_REGISTERS_PUSH;
             ret = wc_AesDecrypt(aes, in, out);
             VECTOR_REGISTERS_POP;
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+            ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
             return ret;
         }
 
@@ -8162,6 +8189,9 @@ int wc_AesCbcEncrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         VECTOR_REGISTERS_POP;
     #endif
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+        ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
         return ret;
 #endif
     } /* wc_AesCbcEncrypt */
@@ -8463,6 +8493,9 @@ int wc_AesCbcEncrypt(Aes* aes, byte* out, const byte* in, word32 sz)
 
         VECTOR_REGISTERS_POP;
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+        ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
         return ret;
 #endif
     }
@@ -9051,6 +9084,9 @@ int wc_AesCbcEncrypt(Aes* aes, byte* out, const byte* in, word32 sz)
 
             VECTOR_REGISTERS_POP;
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+            ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
             return ret;
     #endif
         }
@@ -12962,6 +12998,19 @@ static int AES_GCM_encrypt_ASM(Aes* aes, byte* out, const byte* in,
 #endif
 #endif /* WOLFSSL_RISCV_ASM */
 
+/* One-shot GCM needs the key schedule and the H from wc_AesGcmSetKey(). */
+static int AesGcmKeyReady(const Aes* aes)
+{
+    if (!WC_AES_KEY_IS_SET(aes))
+        return 0;
+#if defined(WOLFSSL_AESGCM_STREAM) && !defined(WOLF_CRYPTO_CB_ONLY_AES)
+    if (!aes->gcmKeySet)
+        return 0;
+#endif
+    (void)aes;
+    return 1;
+}
+
 /* Software AES - GCM Encrypt */
 int wc_AesGcmEncrypt(Aes* aes, byte* out, const byte* in, word32 sz,
                    const byte* iv, word32 ivSz,
@@ -13010,7 +13059,7 @@ int wc_AesGcmEncrypt(Aes* aes, byte* out, const byte* in, word32 sz,
 #endif
 
     /* Software/HW key schedule (and hash subkey H) required from here on. */
-    if (!WC_AES_KEY_IS_SET(aes)) {
+    if (!AesGcmKeyReady(aes)) {
         WOLFSSL_MSG("AES key not set");
         return MISSING_KEY;
     }
@@ -13235,6 +13284,10 @@ int wc_AesGcmEncrypt(Aes* aes, byte* out, const byte* in, word32 sz,
 #endif
 
     VECTOR_REGISTERS_POP;
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
 
     return ret;
 }
@@ -13954,7 +14007,7 @@ int wc_AesGcmDecrypt(Aes* aes, byte* out, const byte* in, word32 sz,
 #endif
 
     /* Software/HW key schedule (and hash subkey H) required from here on. */
-    if (!WC_AES_KEY_IS_SET(aes)) {
+    if (!AesGcmKeyReady(aes)) {
         WOLFSSL_MSG("AES key not set");
         return MISSING_KEY;
     }
@@ -14198,6 +14251,16 @@ int wc_AesGcmDecrypt(Aes* aes, byte* out, const byte* in, word32 sz,
     if (ret == WC_NO_ERR_TRACE(AES_GCM_AUTH_E) && sz > 0) {
         ForceZero(out, sz);
     }
+#endif
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* Decrypt-side short IV is indicated too, and any indication marks the
+     * key (the lab census's fixpoint). */
+    if ((ret == 0) && (ivSz < GCM_NONCE_MID_SZ))
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+    if (ret == WC_FIPS_KEY_TAINT_INDICATION)
+        WC_FIPS_KEY_TAINT_SET(aes, WC_FIPS_TAINT_EXPOSURE);
 #endif
 
     return ret;
@@ -16325,6 +16388,15 @@ int wc_AesGcmInit(Aes* aes, const byte* key, word32 len, const byte* iv,
         }
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if ((ret == 0) && (key != NULL))
+        WC_FIPS_KEY_TAINT_CLEAR(aes); /* new key loaded: re-genesis */
+    /* ivSz == 0 defers the IV to a later call; only a supplied IV shorter
+     * than 96 bits is the non-approved admission (IG C.H). */
+    if ((ret == 0) && (ivSz != 0) && (ivSz < GCM_NONCE_MID_SZ))
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+#endif
+
     return ret;
 }
 
@@ -16354,7 +16426,18 @@ int wc_AesGcmEncryptInit(Aes* aes, const byte* key, word32 len, const byte* iv,
         return FIPS_BAD_VALUE_E;
 #endif
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = wc_AesGcmInit(aes, key, len, iv, ivSz);
+        if (taint_ret == WC_FIPS_KEY_TAINT_INDICATION) {
+            /* Encrypt-side short-IV admission: see wc_AesGcmSetExtIV(). */
+            WC_FIPS_KEY_TAINT_SET(aes, WC_FIPS_TAINT_EXPOSURE);
+        }
+        return taint_ret;
+    }
+#else
     return wc_AesGcmInit(aes, key, len, iv, ivSz);
+#endif
 }
 
 /* Initialize an AES GCM cipher for encryption. Get IV.
@@ -16486,6 +16569,10 @@ int wc_AesGcmEncryptUpdate(Aes* aes, byte* out, const byte* in, word32 sz,
         }
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
+
     return ret;
 }
 
@@ -16571,6 +16658,10 @@ int wc_AesGcmEncryptFinal(Aes* aes, byte* authTag, word32 authTagSz)
         ForceZero(aes->streamData, AES_STREAM_DATA_SZ);
         aes->nonceSet = 0;
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
 
     return ret;
 }
@@ -16677,6 +16768,10 @@ int wc_AesGcmDecryptUpdate(Aes* aes, byte* out, const byte* in, word32 sz,
         }
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
+
     return ret;
 }
 
@@ -16772,6 +16867,10 @@ int wc_AesGcmDecryptFinal(Aes* aes, const byte* authTag, word32 authTagSz)
         aes->nonceSet = 0;
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
+
     /* Final cannot see earlier Update output; on AES_GCM_AUTH_E the caller
      * must discard it (Security Policy operational rules). */
     return ret;
@@ -16829,6 +16928,17 @@ int wc_AesGcmSetExtIV(Aes* aes, const byte* iv, word32 ivSz)
     #endif
         aes->nonceSz = ivSz;
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if ((ret == 0) && (ivSz < GCM_NONCE_MID_SZ)) {
+        /* A sub-96-bit GCM IV for tag generation is admitted only as a
+         * non-approved service (IG C.H): the admission marks the key and is
+         * itself indicated.  Full-size external IVs are not marked (IG C.H
+         * industry-protocol posture). */
+        WC_FIPS_KEY_TAINT_SET(aes, WC_FIPS_TAINT_EXPOSURE);
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+#endif
 
     return ret;
 }
@@ -16902,6 +17012,17 @@ int wc_AesGcmSetIV(Aes* aes, word32 ivSz,
     #endif
         aes->nonceSz = ivSz;
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if ((ret == 0) && (ivSz < GCM_NONCE_MID_SZ)) {
+        /* A sub-96-bit GCM IV for tag generation is admitted only as a
+         * non-approved service (IG C.H): the admission marks the key and is
+         * itself indicated.  Full-size external IVs are not marked (IG C.H
+         * industry-protocol posture). */
+        WC_FIPS_KEY_TAINT_SET(aes, WC_FIPS_TAINT_EXPOSURE);
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+#endif
 
     return ret;
 }
@@ -16982,6 +17103,12 @@ int wc_AesGcmEncrypt_ex(Aes* aes, byte* out, const byte* in, word32 sz,
                                ivOut, ivOutSz,
                                authTag, authTagSz,
                                authIn, authInSz);
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+        /* Fold the encrypt's non-approved indication so the nonce handling
+         * below sees the success it rides on; re-raised at return. */
+        if (ret == WC_FIPS_KEY_TAINT_INDICATION)
+            ret = 0;
+#endif
         /* Put the nonce back unconditionally - a backend may have left scratch
          * data in aes->reg - so a failed encrypt leaves the counter on the
          * nonce it did not consume rather than on backend leftovers. */
@@ -16997,6 +17124,15 @@ int wc_AesGcmEncrypt_ex(Aes* aes, byte* out, const byte* in, word32 sz,
         if (ret == 0 || ret == WC_NO_ERR_TRACE(WC_PENDING_E))
             IncCtr((byte*)aes->reg, ivOutSz);
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    if ((ret == 0) && (ivOutSz < GCM_NONCE_MID_SZ)) {
+        /* Short-IV admission: see wc_AesGcmSetExtIV(). */
+        WC_FIPS_KEY_TAINT_SET(aes, WC_FIPS_TAINT_EXPOSURE);
+        ret = WC_FIPS_KEY_TAINT_INDICATION;
+    }
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
 
     return ret;
 }
@@ -17025,6 +17161,12 @@ int wc_Gmac(const byte* key, word32 keySz, byte* iv, word32 ivSz,
     ret = wc_AesGcmSetKey(aes, key, keySz);
     if (ret == 0)
         ret = wc_AesGcmSetIV(aes, ivSz, NULL, 0, rng);
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    /* Fold the short-IV admission's indication so the tag still gets
+     * computed; the mark on the key re-raises it from the encrypt. */
+    if (ret == WC_FIPS_KEY_TAINT_INDICATION)
+        ret = 0;
+#endif
     if (ret == 0)
         ret = wc_AesGcmEncrypt_ex(aes, NULL, NULL, 0, iv, ivSz,
                                   authTag, authTagSz, authIn, authInSz);
@@ -17107,8 +17249,22 @@ int wc_GmacUpdate(Gmac* gmac, const byte* iv, word32 ivSz,
         return BAD_FUNC_ARG;
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = wc_AesGcmEncrypt(&gmac->aes, NULL, NULL, 0, iv, ivSz,
+                                         authTag, authTagSz, authIn, authInSz);
+        if (((taint_ret == 0) || (taint_ret == WC_FIPS_KEY_TAINT_INDICATION)) &&
+                (ivSz < GCM_NONCE_MID_SZ)) {
+            /* Short-IV admission: see wc_AesGcmSetExtIV(). */
+            WC_FIPS_KEY_TAINT_SET(&gmac->aes, WC_FIPS_TAINT_EXPOSURE);
+            taint_ret = WC_FIPS_KEY_TAINT_INDICATION;
+        }
+        return taint_ret;
+    }
+#else
     return wc_AesGcmEncrypt(&gmac->aes, NULL, NULL, 0, iv, ivSz,
                                          authTag, authTagSz, authIn, authInSz);
+#endif
 }
 
 #endif /* HAVE_AESGCM */
@@ -17638,6 +17794,10 @@ int wc_AesCcmEncrypt(Aes* aes, byte* out, const byte* in, word32 inSz,
 
     VECTOR_REGISTERS_POP;
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
+
     return ret;
 }
 
@@ -17839,6 +17999,10 @@ int  wc_AesCcmDecrypt(Aes* aes, byte* out, const byte* in, word32 inSz,
 
     VECTOR_REGISTERS_POP;
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
+
     return ret;
 }
 
@@ -17905,6 +18069,12 @@ int wc_AesCcmEncrypt_ex(Aes* aes, byte* out, const byte* in, word32 sz,
                                ivOut, aes->nonceSz,
                                authTag, authTagSz,
                                authIn, authInSz);
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+        /* Fold the encrypt's non-approved indication so the nonce handling
+         * below sees the success it rides on; re-raised at return. */
+        if (ret == WC_FIPS_KEY_TAINT_INDICATION)
+            ret = 0;
+#endif
         /* Put the nonce back unconditionally - see wc_AesGcmEncrypt_ex(). */
         XMEMCPY(aes->reg, ivOut, aes->nonceSz);
         /* Advance past a nonce handed to a backend that defers the work - it
@@ -17912,6 +18082,10 @@ int wc_AesCcmEncrypt_ex(Aes* aes, byte* out, const byte* in, word32 sz,
         if (ret == 0 || ret == WC_NO_ERR_TRACE(WC_PENDING_E))
             IncCtr((byte*)aes->reg, aes->nonceSz);
     }
+
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    ret = WC_FIPS_KEY_TAINT_RESULT(aes, ret);
+#endif
 
     return ret;
 }
@@ -18674,7 +18848,14 @@ int wc_AesEcbEncrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         return BAD_LENGTH_E;
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = _AesEcbEncrypt(aes, out, in, sz);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return _AesEcbEncrypt(aes, out, in, sz);
+#endif
 }
 
 #ifdef HAVE_AES_DECRYPT
@@ -18686,7 +18867,14 @@ int wc_AesEcbDecrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         return BAD_LENGTH_E;
     }
 
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = _AesEcbDecrypt(aes, out, in, sz);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return _AesEcbDecrypt(aes, out, in, sz);
+#endif
 }
 #endif /* HAVE_AES_DECRYPT */
 #endif
@@ -19011,7 +19199,14 @@ int wc_AesCfbEncrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         /* fall-through when unavailable */
     }
 #endif
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = AesCfbEncrypt_C(aes, out, in, sz);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return AesCfbEncrypt_C(aes, out, in, sz);
+#endif
 }
 
 
@@ -19042,7 +19237,14 @@ int wc_AesCfbDecrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         /* fall-through when unavailable */
     }
 #endif
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = AesCfbDecrypt_C(aes, out, in, sz, AES_CFB_MODE);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return AesCfbDecrypt_C(aes, out, in, sz, AES_CFB_MODE);
+#endif
 }
 #endif /* HAVE_AES_DECRYPT */
 #endif /* WOLFSSL_PSOC6_CRYPTO */
@@ -19233,7 +19435,14 @@ static WARN_UNUSED_RESULT int wc_AesFeedbackCFB1(
  */
 int wc_AesCfb1Encrypt(Aes* aes, byte* out, const byte* in, word32 sz)
 {
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = wc_AesFeedbackCFB1(aes, out, in, sz, AES_ENCRYPTION);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return wc_AesFeedbackCFB1(aes, out, in, sz, AES_ENCRYPTION);
+#endif
 }
 
 
@@ -19249,7 +19458,14 @@ int wc_AesCfb1Encrypt(Aes* aes, byte* out, const byte* in, word32 sz)
  */
 int wc_AesCfb8Encrypt(Aes* aes, byte* out, const byte* in, word32 sz)
 {
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = wc_AesFeedbackCFB8(aes, out, in, sz, AES_ENCRYPTION);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return wc_AesFeedbackCFB8(aes, out, in, sz, AES_ENCRYPTION);
+#endif
 }
 #ifdef HAVE_AES_DECRYPT
 
@@ -19266,7 +19482,14 @@ int wc_AesCfb8Encrypt(Aes* aes, byte* out, const byte* in, word32 sz)
  */
 int wc_AesCfb1Decrypt(Aes* aes, byte* out, const byte* in, word32 sz)
 {
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = wc_AesFeedbackCFB1(aes, out, in, sz, AES_DECRYPTION);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return wc_AesFeedbackCFB1(aes, out, in, sz, AES_DECRYPTION);
+#endif
 }
 
 
@@ -19282,7 +19505,14 @@ int wc_AesCfb1Decrypt(Aes* aes, byte* out, const byte* in, word32 sz)
  */
 int wc_AesCfb8Decrypt(Aes* aes, byte* out, const byte* in, word32 sz)
 {
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = wc_AesFeedbackCFB8(aes, out, in, sz, AES_DECRYPTION);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return wc_AesFeedbackCFB8(aes, out, in, sz, AES_DECRYPTION);
+#endif
 }
 #endif /* HAVE_AES_DECRYPT */
 #endif /* !WOLFSSL_NO_AES_CFB_1_8 */
@@ -19391,7 +19621,14 @@ int wc_AesOfbEncrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         /* fall-through when unavailable */
     }
 #endif
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = AesOfbCrypt_C(aes, out, in, sz);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return AesOfbCrypt_C(aes, out, in, sz);
+#endif
 }
 
 
@@ -19422,7 +19659,14 @@ int wc_AesOfbDecrypt(Aes* aes, byte* out, const byte* in, word32 sz)
         /* fall-through when unavailable */
     }
 #endif
+#ifdef WC_FIPS_HAVE_TAINT_TRACKING
+    {
+        int taint_ret = AesOfbCrypt_C(aes, out, in, sz);
+        return WC_FIPS_KEY_TAINT_RESULT(aes, taint_ret);
+    }
+#else
     return AesOfbCrypt_C(aes, out, in, sz);
+#endif
 }
 #endif /* HAVE_AES_DECRYPT */
 #endif /* software */
