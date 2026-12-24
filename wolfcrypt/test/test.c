@@ -1460,8 +1460,9 @@ static wc_test_ret_t keyid_test(void);
 #endif
 
 /* Success on a key-object service, symmetric included, that consults the
- * key's taint mark: the v7.1+ taint layer attests itself
- * (WC_HAVE_FIPS_TAINT), and the v7.0 service layer delivers the same
+ * key's taint mark: the in-tree taint-tracking layer attests itself
+ * (WC_FIPS_HAVE_TAINT_TRACKING), and the v7.0-lineage service layer
+ * delivers the same
  * indicator by its own accounting -- any service that returns the
  * indicator marks the key it used (fips.c UsedKeyResult()), symmetric
  * SSPs included, so the admitted short HMAC key indicates on every later
@@ -1477,10 +1478,10 @@ static wc_test_ret_t keyid_test(void);
     #define WC_FIPS_KEY_TAINTED_BUT_OK  0
 #endif
 
-/* The v7.0 pairing: the indicator service layer without the v7.1+ taint
- * layer. */
+/* The v7.0-lineage pairing (v7.1.0 included): the indicator service layer
+ * without the in-tree taint-tracking layer. */
 #if defined(HAVE_FIPS) && defined(WC_HAVE_FIPS_INDICATOR) && \
-    FIPS_VERSION3_GE(7,0,0) && !defined(WC_HAVE_FIPS_TAINT) && \
+    FIPS_VERSION3_GE(7,0,0) && !defined(WC_FIPS_HAVE_TAINT_TRACKING) && \
     !defined(FIPS_NO_WRAPPERS)
     #define WC_FIPS_V70_PAIRING
 #endif
@@ -24587,8 +24588,8 @@ static wc_test_ret_t aesgcm_det_iv_test(Aes* enc)
     ret = wc_AesGcmSetIV(enc, GCM_NONCE_MID_SZ, NULL, 0, &rng);
     if (ret != WC_NO_ERR_TRACE(BAD_STATE_E))
         ERROR_OUT(WC_TEST_RET_ENC_EC(ret), out);
-#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(7,1,0)
-    /* The v7.0.0 wrappers account one generated IV per Aes object and do
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(8,0,0)
+    /* The v7.x wrappers account one generated IV per Aes object and do
      * not release it on rekey; the rekey-allows-one checks below assume
      * aes.c's accounting, which does. */
     ret = 0;
@@ -32251,7 +32252,7 @@ static wc_test_ret_t rng_drbg_flavor_flags_test(void)
  * instance left at the user-seed stratum carry the caller-seeded
  * non-approval indicator (CallerSeedResult() / UserStratumResult()):
  * the operative seed provenance is the caller's. */
-#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && \
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(8,0,0) && \
     defined(WC_HAVE_FIPS_INDICATOR) && !defined(FIPS_NO_WRAPPERS)
     #define USER_SEED_SVC_OK WC_FIPS_NOT_APPROVED
 #else
@@ -32289,7 +32290,7 @@ static wc_test_ret_t rng_seed_verdict_test(void)
         { WC_NO_ERR_TRACE(BUSY_E), WC_NO_ERR_TRACE(BUSY_E) },
         { WC_NO_ERR_TRACE(ENTROPY_RT_E), WC_NO_ERR_TRACE(ENTROPY_RT_E) },
         { WC_NO_ERR_TRACE(ENTROPY_APT_E), WC_NO_ERR_TRACE(ENTROPY_APT_E) },
-#if FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(7,1,0)
+#if FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(8,0,0)
         { WC_NO_ERR_TRACE(ENTROPY_RT_PERMANENT_E),
           WC_NO_ERR_TRACE(RNG_FAILURE_E) },
         { WC_NO_ERR_TRACE(ENTROPY_APT_PERMANENT_E),
@@ -44522,8 +44523,8 @@ static wc_test_ret_t rsa_pss_test(WC_RNG* rng, RsaKey* key)
             WC_TEST_RSA_ASYNC_DO(&key->asyncDev,
                 wc_RsaPSS_Sign_ex(digest, digestSz, out, outSz,
                     hash[j], mgf[i], -1, key, rng));
-#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(7,1,0)
-            /* v7.0.0 refuses hash/MGF pairings outside its allowlist. */
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(8,0,0)
+            /* The v7.x allowlist refuses hash/MGF pairings outside it. */
             if (ret == WC_NO_ERR_TRACE(BAD_FUNC_ARG))
                 continue;
 #endif
@@ -44621,12 +44622,13 @@ static wc_test_ret_t rsa_pss_test(WC_RNG* rng, RsaKey* key)
 
 /* SE050 generates salts internally only of hash length */
 #ifndef WOLFSSL_SE050
-#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(7,1,0)
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(8,0,0)
     /* The probes below pin hash[0]/mgf[0] (SHA-224 in v7 builds) and salt
-     * lengths the v7.0.0 allowlist refuses; the approved pairings were
+     * lengths the v7.x allowlist refuses; the approved pairings were
      * covered by the matrix above. */
     ret = 0;
-#else /* !HAVE_FIPS || FIPS_VERSION_NE(7,0) */
+    (void)len; /* only the skipped probes use it */
+#else /* !HAVE_FIPS || FIPS_VERSION3_LT(7,0,0) || FIPS_VERSION3_GE(8,0,0) */
     /* Test that a salt length of zero works. */
     digestSz = (word32)wc_HashGetDigestSize(hash[0]);
     outSz = RSA_TEST_BYTES;
@@ -54123,7 +54125,7 @@ WOLFSSL_TEST_SUBROUTINE wc_test_ret_t tls12_kdf_test(void)
             (const byte*)label, (word32)XSTRLEN(label), seed, seedSz,
             1, sha256_mac, NULL, devId);
     PRIVATE_KEY_LOCK();
-#if FIPS_VERSION3_GE(7,1,0) && defined(WC_HAVE_FIPS_INDICATOR) && \
+#if FIPS_VERSION3_GE(8,0,0) && defined(WC_HAVE_FIPS_INDICATOR) && \
     !defined(FIPS_NO_WRAPPERS)
     /* An RFC 5246 "master secret" derivation: computed, but the module
      * must deliver the WC_FIPS_NOT_APPROVED indicator per FIPS 140-3
@@ -54132,9 +54134,9 @@ WOLFSSL_TEST_SUBROUTINE wc_test_ret_t tls12_kdf_test(void)
     if (ret != WC_FIPS_NOT_APPROVED)
         return WC_TEST_RET_ENC_EC(ret);
     ret = 0;
-#elif FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(7,1,0) && \
+#elif FIPS_VERSION3_GE(7,0,0) && FIPS_VERSION3_LT(8,0,0) && \
     !defined(FIPS_NO_WRAPPERS)
-    /* The v7.0.0 module refuses the non-EMS derivation outright (same
+    /* The v7.x module refuses the non-EMS derivation outright (same
      * IG D.Q ground, refusal posture), so there is no result to compare. */
     if (ret != WC_NO_ERR_TRACE(BAD_FUNC_ARG))
         return WC_TEST_RET_ENC_EC(ret);
@@ -57191,7 +57193,7 @@ static wc_test_ret_t ecc_test_vector(int keySize)
      defined(WOLFSSL_ECDSA_DETERMINISTIC_K_VARIANT)) && \
     (!defined(HAVE_FIPS) || FIPS_VERSION_GE(5,3))
 
-#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(7,1,0) && \
+#if defined(HAVE_FIPS) && FIPS_VERSION3_GE(8,0,0) && \
     !defined(FIPS_NO_WRAPPERS) && defined(WC_HAVE_FIPS_INDICATOR) && \
     !defined(WC_FIPS_HAVE_ECDSA_DET_CAST)
     /* Without FIPS_CAST_ECDSA_DET the module runs a deterministic
@@ -58603,11 +58605,12 @@ static wc_test_ret_t ecc_test_curve_size(WC_RNG* rng, int keySize, int testVerif
     if (ret != 0)
         ERROR_OUT(WC_TEST_RET_ENC_EC(ret), done);
 #endif
-#if FIPS_VERSION3_GE(7,1,0) && defined(WC_HAVE_FIPS_INDICATOR) && \
+#if FIPS_VERSION3_GE(8,0,0) && defined(WC_HAVE_FIPS_INDICATOR) && \
     !defined(FIPS_NO_WRAPPERS)
-    /* v7.1.0 refuses ECDH outside P-256, P-384 and P-521: expect the refusal
-     * and skip only the shared secret steps for this curve.  The v7.0.0
-     * module computes these curves, so there it takes the normal path. */
+    /* A v8+ service layer refuses ECDH outside P-256, P-384 and P-521:
+     * expect the refusal and skip only the shared secret steps for this
+     * curve.  The v7.x modules compute these curves, so there they take
+     * the normal path. */
     if (userA->dp != NULL &&
         userA->dp->id != ECC_SECP256R1 &&
         userA->dp->id != ECC_SECP384R1 &&
@@ -75754,13 +75757,11 @@ static wc_test_ret_t mlkem_decode_pub_test(void)
     PRIVATE_KEY_UNLOCK();
     ret = wc_MlKemKey_Decapsulate(a, ssA, ct, ctSz);
     PRIVATE_KEY_LOCK();
-    /* a's SSP was established from caller randomness, but the public-half
-     * decode above is a key-establishing service in the adopted census
-     * (fips-459fb79a010 NewKeyResult()) and retired the mark.
-     * TODO(key-mark thicket): a public-half decode arguably should not
-     * clear a mark carried by the persisting private half -- resolve
-     * jointly with the v7.0.0-user-space line. */
-    if (ret != 0)
+    /* a's SSP was established from caller randomness, and the public-half
+     * decode above consults and preserves the mark (fips-459fb79a010
+     * UsedKeyResult(); the private half persists), so decapsulation still
+     * carries the indication. */
+    if (ret != WC_FIPS_KEY_TAINTED_BUT_OK)
         ERROR_OUT(WC_TEST_RET_ENC_EC(ret), out);
     if (XMEMCMP(ss, ssA, sizeof(ss)) != 0)
         ERROR_OUT(WC_TEST_RET_ENC_NC, out);
