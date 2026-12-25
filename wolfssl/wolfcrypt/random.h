@@ -887,6 +887,16 @@ WOLFSSL_API int wc_RNG_ClearFlags(WC_RNG* rng, word32 flags);
 WOLFSSL_API int wc_RNG_GetFlags(const WC_RNG* rng, word32 *flags);
 
 #ifdef HAVE_HASHDRBG
+    #ifdef HAVE_FIPS
+        /* WC_RNG_HAVE_FIPS_RESEED_DISPATCH attests that wc_RNG_DRBG_Reseed()
+         * dispatches to the module seed source (SP 800-90Ar1 sec 9.2), with the
+         * supplied seed demoted to additional input, unless the target RNG is
+         * provenance-marked as born-user-seeded (born non-compliant).  Under
+         * FIPS, a conformant instance is served (credited primary reseed,
+         * counter reset, ret 0), never refused with WRONG_TYPE_OBJECT_E and
+         * never demoted to user-seeded. */
+        #define WC_RNG_HAVE_FIPS_RESEED_DISPATCH
+    #endif
     WOLFSSL_API int wc_RNG_DRBG_Reseed(WC_RNG* rng, const byte* seed,
                                        word32 seedSz);
     WOLFSSL_API int wc_RNG_DRBG_Reseed_AddIn(WC_RNG* rng, const byte* seed,
