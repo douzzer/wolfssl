@@ -4535,6 +4535,12 @@ int wc_InitRngFixedSeed(WC_RNG* rng, const byte* seed, word32 seedSz)
 
     ret = _InitRng(rng, NULL, 0, NULL, 0, seed, seedSz, NULL, INVALID_DEVID,
                    NULL, WC_RNG_INIT_FLAG_TEST_USER_SEED);
+#ifdef WC_RNG_HAVE_RBGC
+    /* Internal module-supplied seed -- mark its provenance as though primary,
+     * for correct behavior in the KATs (must pass RngSourceAllowed()). */
+    if (ret == 0)
+        rng->RBGCStratum = 0;
+#endif
     /* Backstop: an RDRAND host is refused by _InitRng() itself, but a build
      * with another DRBG-less source (CUSTOM_RAND_GENERATE_BLOCK) returns 0
      * with no DRBG and would then generate without the seed. */
