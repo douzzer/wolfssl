@@ -10957,7 +10957,7 @@ void GHASH(Gcm* gcm, const byte* a, word32 aSz, const byte* c,
  * @param [in] aes  AES GCM object.
  */
 #define GHASH_INIT_EXTRA(aes)                                               \
-    ByteReverseWords64((word64*)aes->gcm.H, (word64*)aes->gcm.H, WC_AES_BLOCK_SIZE)
+    ByteReverseWords64((word64*)(aes)->gcm.H, (word64*)(aes)->gcm.H, WC_AES_BLOCK_SIZE)
 
 /* GHASH one block of data..
  *
@@ -10969,7 +10969,7 @@ void GHASH(Gcm* gcm, const byte* a, word32 aSz, const byte* c,
 #define GHASH_ONE_BLOCK_SW(aes, block)                           \
     do {                                                         \
         word64* x = (word64*)AES_TAG(aes);                       \
-        word64* h = (word64*)aes->gcm.H;                         \
+        word64* h = (word64*)(aes)->gcm.H;                       \
         word64 block64[2];                                       \
         XMEMCPY(block64, block, WC_AES_BLOCK_SIZE);              \
         ByteReverseWords64(block64, block64, WC_AES_BLOCK_SIZE); \
@@ -11014,9 +11014,9 @@ void GHASH(Gcm* gcm, const byte* a, word32 aSz, const byte* c,
 #define GHASH_LEN_BLOCK(aes)                            \
     do {                                                \
         word64* x = (word64*)AES_TAG(aes);              \
-        word64* h = (word64*)aes->gcm.H;                \
+        word64* h = (word64*)(aes)->gcm.H;              \
         word64 len[2];                                  \
-        len[0] = aes->aSz; len[1] = aes->cSz;           \
+        len[0] = (aes)->aSz; len[1] = (aes)->cSz;       \
         /* Lengths are in bytes. Convert to bits. */    \
         len[0] *= 8;                                    \
         len[1] *= 8;                                    \
