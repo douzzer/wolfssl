@@ -32563,7 +32563,7 @@ static wc_test_ret_t rng_drbg_flavor_flags_test(void)
  * establishing call itself delivers the indicator; where it doesn't yet,
  * the call goes direct and returns 0. */
 #if defined(HAVE_FIPS) && defined(WC_HAVE_FIPS_INDICATOR) && \
-    !defined(FIPS_NO_WRAPPERS) && defined(wc_InitRngNonce_UserSeed)
+    !defined(FIPS_NO_WRAPPERS) && FIPS_VERSION3_GE(7,1,0)
     #define USER_SEED_INIT_OK WC_FIPS_NOT_APPROVED
 #else
     #define USER_SEED_INIT_OK 0
@@ -88880,7 +88880,8 @@ WOLFSSL_TEST_SUBROUTINE wc_test_ret_t lms_test_kat(void)
  * and siggen tests are omitted, leaning on the FIPS KATs.
  */
 #if (defined(WOLFSSL_KERNEL_MODE) || \
-     defined(BENCH_EMBEDDED)) && \
+     defined(BENCH_EMBEDDED) || \
+     defined(WOLFSSL_SLHDSA_VERIFY_ONLY_FOR_WC_TESTS)) && \
     !defined(WOLFSSL_SLHDSA_FORCE_FULL_TESTS) && \
     !defined(WOLFSSL_SLHDSA_VERIFY_ONLY)
     #define WOLFSSL_SLHDSA_VERIFY_ONLY
